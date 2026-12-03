@@ -1,0 +1,17 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*.log
+
+# Virtual environment
+venv/
+.venv/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Testing and cache
+.pytest_cache/
+.mypy_cache/
