@@ -58,6 +58,11 @@ class AppTest(unittest.TestCase):
                 "waktu_masuk": "2026-01-01T10:00", "waktu_keluar": "2026-01-01T09:00"}
         self.assertEqual(self.c.post("/api/data_parkir", json=body).status_code, 400)
 
+    def test_exit_in_same_minute_as_entry_is_allowed(self):
+        # form edit memotong detik, jadi nilai keluar bisa "lebih awal" di menit yang sama
+        self.add("data_parkir", id_kendaraan=1, id_area=1,
+                 waktu_masuk="2026-01-01T10:00:55", waktu_keluar="2026-01-01T10:00")
+
     def test_capacity_cannot_drop_below_occupied(self):
         self.c.put("/api/area_parkir/1", json={"kapasitas": 2})
         self.add("kendaraan", id_mahasiswa=1, nomor_polisi="D 2")

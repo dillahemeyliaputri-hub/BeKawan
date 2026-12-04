@@ -192,11 +192,14 @@ def validate(entity, row, data):
                     return "Format waktu tidak valid."
 
         if row.get("waktu_keluar"):
-            # bandingkan jam dinding: data lama ber-offset +07:00, data baru tanpa offset
-            masuk, keluar = (
-                datetime.fromisoformat(row[k]).replace(tzinfo=None)
-                for k in ("waktu_masuk", "waktu_keluar")
-            )
+            # form edit hanya mengirim sampai menit; data lama ada yang ber-offset/UTC
+            def local_minute(value):
+                time = datetime.fromisoformat(value)
+                if time.tzinfo:
+                    time = time.astimezone().replace(tzinfo=None)
+                return time.replace(second=0, microsecond=0)
+
+            masuk, keluar = (local_minute(row[k]) for k in ("waktu_masuk", "waktu_keluar"))
             if keluar < masuk:
                 return "Waktu keluar tidak boleh sebelum waktu masuk."
         else:

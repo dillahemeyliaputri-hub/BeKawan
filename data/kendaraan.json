@@ -18,5 +18,10 @@
         "id_kendaraan": 4,
         "id_mahasiswa": 4,
         "nomor_polisi": "BG 9393 BAY"
+    },
+    {
+        "id_mahasiswa": 5,
+        "nomor_polisi": "B 1234 BAC",
+        "id_kendaraan": 5
     }
 ]
