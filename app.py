@@ -12,6 +12,7 @@ import secrets
 app = Flask(__name__)
 # Tanpa SECRET_KEY, kunci acak dibuat tiap start (semua sesi logout saat restart).
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -149,7 +150,7 @@ def validate(entity, row, data):
         for key in ("id_mahasiswa", "id_kendaraan", "id_area", "kapasitas"):
             if key in row:
                 row[key] = int(row[key])
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return "Nilai angka tidak valid."
 
     def text(key):
@@ -170,6 +171,12 @@ def validate(entity, row, data):
     elif entity == "area_parkir":
         if not text("nama_area") or row.get("kapasitas", 0) < 1:
             return "Nama area dan kapasitas (minimal 1) wajib diisi."
+        used = sum(
+            str(x.get("id_area")) == str(row.get("id_area")) and active_parking(x)
+            for x in read_data("data_parkir")
+        )
+        if row["kapasitas"] < used:
+            return "Kapasitas lebih kecil dari jumlah kendaraan yang sedang parkir."
 
     else:
         area = find_row("area_parkir", row.get("id_area"))
@@ -184,7 +191,15 @@ def validate(entity, row, data):
                 except (ValueError, TypeError):
                     return "Format waktu tidak valid."
 
-        if not row.get("waktu_keluar"):
+        if row.get("waktu_keluar"):
+            # bandingkan jam dinding: data lama ber-offset +07:00, data baru tanpa offset
+            masuk, keluar = (
+                datetime.fromisoformat(row[k]).replace(tzinfo=None)
+                for k in ("waktu_masuk", "waktu_keluar")
+            )
+            if keluar < masuk:
+                return "Waktu keluar tidak boleh sebelum waktu masuk."
+        else:
             active = [x for x in others if active_parking(x)]
             if any(str(x.get("id_kendaraan")) == str(row["id_kendaraan"]) for x in active):
                 return "Kendaraan ini masih tercatat sedang parkir."

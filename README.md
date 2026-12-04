@@ -17,8 +17,11 @@ Aplikasi web simulasi pengelolaan parkir motor mahasiswa TULT.
 
 ## Menjalankan di Windows (VS Code)
 
-1. Ekstrak ZIP `ParkirTULT.zip`.
-2. Buka folder `ParkirTULT` di VS Code.
+1. Unduh kode:
+   ```powershell
+   git clone https://github.com/gumilangrabbani64/BeKawan.git
+   ```
+2. Buka folder `BeKawan` di VS Code.
 3. Pastikan Python sudah terpasang. Periksa lewat terminal:
    ```powershell
    python --version

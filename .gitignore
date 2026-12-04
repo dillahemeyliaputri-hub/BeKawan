@@ -15,3 +15,7 @@ venv/
 # Testing and cache
 .pytest_cache/
 .mypy_cache/
+
+# Akun pengguna, jangan di-commit
+data/users.json
+data/*.tmp

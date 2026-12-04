@@ -46,11 +46,24 @@ class AppTest(unittest.TestCase):
         for entity, body in [
             ("area_parkir", {"nama_area": "Y", "kapasitas": "abc"}),
             ("area_parkir", {"nama_area": "Y", "kapasitas": 0}),
+            ("area_parkir", {"nama_area": "Y", "kapasitas": float("inf")}),
             ("mahasiswa", [1]),
             ("kendaraan", {"id_mahasiswa": 99, "nomor_polisi": "Z"}),
             ("data_parkir", {"id_kendaraan": 1, "id_area": 1, "waktu_masuk": "<img>"}),
         ]:
             self.assertEqual(self.c.post(f"/api/{entity}", json=body).status_code, 400, body)
+
+    def test_exit_before_entry_is_rejected(self):
+        body = {"id_kendaraan": 1, "id_area": 1,
+                "waktu_masuk": "2026-01-01T10:00", "waktu_keluar": "2026-01-01T09:00"}
+        self.assertEqual(self.c.post("/api/data_parkir", json=body).status_code, 400)
+
+    def test_capacity_cannot_drop_below_occupied(self):
+        self.c.put("/api/area_parkir/1", json={"kapasitas": 2})
+        self.add("kendaraan", id_mahasiswa=1, nomor_polisi="D 2")
+        for vehicle in (1, 2):
+            self.add("data_parkir", id_kendaraan=vehicle, id_area=1, waktu_masuk="2026-01-01T10:00")
+        self.assertEqual(self.c.put("/api/area_parkir/1", json={"kapasitas": 1}).status_code, 400)
 
     def test_edit_cannot_duplicate_nim(self):
         self.add("mahasiswa", nim="2", nama="B")
