@@ -47,13 +47,17 @@ Aplikasi web simulasi pengelolaan parkir motor mahasiswa TULT.
 8. Buka browser ke:
    http://127.0.0.1:5000
 
-## Akun/data demo
-Data awal sudah disediakan dalam file JSON:
-- NIM `103012400001` — Alya Putri
-- NIM `103012400002` — Rizky Pratama
-- NIM `103012400003` — Nadia Safitri
+## Akun dan data
+Buat akun lewat halaman `/register`. Daftar NIM contoh ada di `data/mahasiswa.json`.
 
-Setiap mahasiswa demo memiliki satu kendaraan. Data dapat diubah melalui menu Data.
+## Konfigurasi
+- `SECRET_KEY`: kunci sesi. Wajib diisi saat deploy. Jika kosong, kunci acak dibuat tiap start.
+- `FLASK_DEBUG=1`: mode debug, hanya untuk komputer sendiri.
+
+## Tes
+```
+python -m unittest -v
+```
 
 ## File JSON
 Data disimpan di folder `data/`. Jangan menghapus file JSON saat aplikasi sedang digunakan. Untuk mengembalikan data awal, hentikan aplikasi lalu hapus file JSON yang ingin di-reset; jalankan kembali `python app.py`.

@@ -7,9 +7,11 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from functools import wraps
 import json
 import os
+import secrets
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY")
+# Tanpa SECRET_KEY, kunci acak dibuat tiap start (semua sesi logout saat restart).
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -25,10 +27,13 @@ FILES = {
     "users": DATA_DIR / "users.json"
 }
 
+ID_FIELDS = {
+    "mahasiswa": "id_mahasiswa",
+    "kendaraan": "id_kendaraan",
+    "area_parkir": "id_area",
+    "data_parkir": "id_data"
+}
 
-# =========================
-# FUNGSI BACA DAN SIMPAN DATA
-# =========================
 
 def read_data(entity):
     path = FILES[entity]
@@ -37,80 +42,279 @@ def read_data(entity):
         if not path.exists():
             path.write_text("[]", encoding="utf-8")
 
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return []
+        result = json.loads(path.read_text(encoding="utf-8"))
+
+        if not isinstance(result, list):
+            raise ValueError(f"{path.name} harus berisi list JSON")
+
+        return result
 
 
 def write_data(entity, data):
     path = FILES[entity]
+    temp = path.with_suffix(".tmp")
 
     with LOCK:
-        path.write_text(
+        temp.write_text(
             json.dumps(data, indent=4, ensure_ascii=False),
             encoding="utf-8"
         )
+        os.replace(temp, path)
 
 
 def initialize_files():
-    defaults = {
-        "mahasiswa": [],
-        "kendaraan": [],
-        "area_parkir": [],
-        "data_parkir": [],
-        "users": []
-    }
-
-    for entity, default in defaults.items():
+    for entity in FILES:
         if not FILES[entity].exists():
-            write_data(entity, default)
+            write_data(entity, [])
+
+    # Menyesuaikan ID data lama agar cocok dengan JavaScript.
+    for entity, id_field in ID_FIELDS.items():
+        data = read_data(entity)
+        changed = False
+
+        for index, item in enumerate(data, start=1):
+            if id_field not in item:
+                item[id_field] = item.get("id", index)
+                changed = True
+
+            item[id_field] = int(item[id_field])
+
+            if "id" in item:
+                del item["id"]
+                changed = True
+
+        if changed:
+            write_data(entity, data)
 
 
-def next_id(data):
+def next_id(data, id_field):
     return max(
-        [item.get("id", 0) for item in data],
+        [int(item.get(id_field, 0)) for item in data],
         default=0
     ) + 1
 
 
-def response_error(message, status=400):
+def error(message, status=400):
     return jsonify({
         "success": False,
         "message": message
     }), status
 
 
-# =========================
-# SESSION LOGIN
-# =========================
+def success(data=None, message="Berhasil", status=200):
+    return jsonify({
+        "success": True,
+        "message": message,
+        "data": data
+    }), status
+
 
 def login_required_api(func):
     @wraps(func)
     def wrapper(*args, **kwargs):
         if "user" not in session:
-            return response_error(
-                "Silakan login terlebih dahulu",
-                401
-            )
-
+            return error("Silakan login terlebih dahulu.", 401)
         return func(*args, **kwargs)
-
     return wrapper
 
 
-# =========================
+# shortcut: lock hanya berlaku dalam satu proses, pindah ke database jika multi-worker
+def locked(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        with LOCK:
+            return func(*args, **kwargs)
+    return wrapper
+
+
+def json_body():
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
+def find_row(entity, value):
+    id_field = ID_FIELDS[entity]
+    return next(
+        (x for x in read_data(entity) if str(x.get(id_field)) == str(value)),
+        None
+    )
+
+
+def validate(entity, row, data):
+    """Kembalikan pesan error, atau None jika baris valid. Menormalkan angka."""
+    id_field = ID_FIELDS[entity]
+    others = [x for x in data if x.get(id_field) != row.get(id_field)]
+
+    try:
+        for key in ("id_mahasiswa", "id_kendaraan", "id_area", "kapasitas"):
+            if key in row:
+                row[key] = int(row[key])
+    except (ValueError, TypeError):
+        return "Nilai angka tidak valid."
+
+    def text(key):
+        return str(row.get(key) or "").strip()
+
+    if entity == "mahasiswa":
+        if not text("nim") or not text("nama"):
+            return "NIM dan nama wajib diisi."
+        if any(str(x.get("nim", "")).strip() == text("nim") for x in others):
+            return "NIM sudah terdaftar."
+
+    elif entity == "kendaraan":
+        if not text("nomor_polisi"):
+            return "Nomor polisi wajib diisi."
+        if not find_row("mahasiswa", row.get("id_mahasiswa")):
+            return "Mahasiswa tidak ditemukan."
+
+    elif entity == "area_parkir":
+        if not text("nama_area") or row.get("kapasitas", 0) < 1:
+            return "Nama area dan kapasitas (minimal 1) wajib diisi."
+
+    else:
+        area = find_row("area_parkir", row.get("id_area"))
+        if not find_row("kendaraan", row.get("id_kendaraan")) or not area:
+            return "Kendaraan atau area tidak ditemukan."
+
+        for key in ("waktu_masuk", "waktu_keluar"):
+            value = row.get(key)
+            if value or key == "waktu_masuk":
+                try:
+                    datetime.fromisoformat(value)
+                except (ValueError, TypeError):
+                    return "Format waktu tidak valid."
+
+        if not row.get("waktu_keluar"):
+            active = [x for x in others if active_parking(x)]
+            if any(str(x.get("id_kendaraan")) == str(row["id_kendaraan"]) for x in active):
+                return "Kendaraan ini masih tercatat sedang parkir."
+            used = sum(str(x.get("id_area")) == str(row["id_area"]) for x in active)
+            if used >= int(area.get("kapasitas", 0)):
+                return "Area parkir sudah penuh."
+
+    return None
+
+
+def is_referenced(entity, item_id):
+    child = {"mahasiswa": "kendaraan", "kendaraan": "data_parkir", "area_parkir": "data_parkir"}.get(entity)
+    return bool(child) and any(
+        str(x.get(ID_FIELDS[entity])) == str(item_id) for x in read_data(child)
+    )
+
+
+def active_parking(item):
+    return not item.get("waktu_keluar") and item.get("status") != "keluar"
+
+
+def get_student(nim):
+    return next(
+        (m for m in read_data("mahasiswa")
+         if str(m.get("nim", "")).strip() == str(nim).strip()),
+        None
+    )
+
+
+def get_dashboard():
+    students = read_data("mahasiswa")
+    vehicles = read_data("kendaraan")
+    areas = read_data("area_parkir")
+    parking = read_data("data_parkir")
+
+    active = [p for p in parking if active_parking(p)]
+    area_result = []
+
+    for area in areas:
+        area_id = area.get("id_area")
+        capacity = int(area.get("kapasitas", 0) or 0)
+
+        occupied = sum(
+            1 for p in active
+            if str(p.get("id_area")) == str(area_id)
+        )
+
+        available = max(capacity - occupied, 0)
+        percentage = round((occupied / capacity) * 100) if capacity else 0
+
+        area_result.append({
+            **area,
+            "terisi": occupied,
+            "tersedia": available,
+            "persentase": percentage
+        })
+
+    total_capacity = sum(
+        int(a.get("kapasitas", 0) or 0) for a in areas
+    )
+
+    occupied_total = len(active)
+
+    return {
+        "total_kapasitas": total_capacity,
+        "terisi": occupied_total,
+        "tersedia": max(total_capacity - occupied_total, 0),
+        "mahasiswa": len(students),
+        "total_kendaraan": len(vehicles),
+        "area": area_result
+    }
+
+
+def enriched_history():
+    parking = read_data("data_parkir")
+    students = read_data("mahasiswa")
+    vehicles = read_data("kendaraan")
+    areas = read_data("area_parkir")
+
+    result = []
+
+    for item in parking:
+        row = dict(item)
+
+        vehicle = next(
+            (v for v in vehicles
+             if str(v.get("id_kendaraan")) == str(item.get("id_kendaraan"))),
+            {}
+        )
+
+        student = next(
+            (m for m in students
+             if str(m.get("id_mahasiswa")) == str(vehicle.get("id_mahasiswa"))),
+            {}
+        )
+
+        area = next(
+            (a for a in areas
+             if str(a.get("id_area")) == str(item.get("id_area"))),
+            {}
+        )
+
+        row["nama_mahasiswa"] = (
+            row.get("nama_mahasiswa") or student.get("nama", "-")
+        )
+        row["nim"] = row.get("nim") or student.get("nim", "-")
+        row["nomor_polisi"] = (
+            row.get("nomor_polisi") or vehicle.get("nomor_polisi", "-")
+        )
+        row["nama_area"] = (
+            row.get("nama_area") or area.get("nama_area", "-")
+        )
+
+        result.append(row)
+
+    return sorted(
+        result,
+        key=lambda x: x.get("id_data", 0),
+        reverse=True
+    )
+
+
 # REGISTER
-# =========================
-
 @app.route("/register", methods=["GET", "POST"])
+@locked
 def register():
-
     if "user" in session:
         return redirect(url_for("index"))
 
     if request.method == "POST":
-
         nama = request.form.get("nama", "").strip()
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
@@ -129,62 +333,46 @@ def register():
 
         users = read_data("users")
 
-        if any(user["email"] == email for user in users):
+        if any(u.get("email") == email for u in users):
             return render_template(
                 "register.html",
                 error="Email sudah terdaftar!"
             )
 
-        user_baru = {
-            "id": next_id(users),
+        users.append({
+            "id": next_id(users, "id"),
             "nama": nama,
             "email": email,
             "password": generate_password_hash(password)
-        }
+        })
 
-        users.append(user_baru)
         write_data("users", users)
-
         return redirect(url_for("login"))
 
     return render_template("register.html")
 
 
-# =========================
 # LOGIN
-# =========================
-
 @app.route("/login", methods=["GET", "POST"])
 def login():
-
     if "user" in session:
         return redirect(url_for("index"))
 
     if request.method == "POST":
-
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
 
-        users = read_data("users")
-
-        for user in users:
-
+        for user in read_data("users"):
             if (
-                user["email"] == email
-                and check_password_hash(
-                    user["password"],
-                    password
-                )
+                user.get("email") == email
+                and check_password_hash(user.get("password", ""), password)
             ):
-
                 session.clear()
-
                 session["user"] = {
                     "id": user["id"],
                     "nama": user["nama"],
                     "email": user["email"]
                 }
-
                 return redirect(url_for("index"))
 
         return render_template(
@@ -195,280 +383,305 @@ def login():
     return render_template("login.html")
 
 
-# =========================
-# LOGOUT
-# =========================
-
 @app.route("/logout")
 def logout():
-
     session.clear()
-
     return redirect(url_for("login"))
 
 
-# =========================
-# DASHBOARD
-# =========================
-
 @app.route("/")
 def index():
-
     if "user" not in session:
         return redirect(url_for("login"))
 
-    return render_template(
-        "index.html",
-        user=session["user"]
-    )
+    return render_template("index.html", user=session["user"])
 
 
-# =========================
-# DATA DASHBOARD
-# =========================
-
-def current_occupancy():
-
-    data_parkir = read_data("data_parkir")
-
-    return sum(
-        1 for item in data_parkir
-        if item.get("status") == "masuk"
-    )
-
-
-def dashboard_data():
-
-    return {
-        "total_mahasiswa": len(read_data("mahasiswa")),
-        "total_kendaraan": len(read_data("kendaraan")),
-        "total_area": len(read_data("area_parkir")),
-        "total_parkir": current_occupancy()
-    }
-
-
+# DASHBOARD
 @app.route("/api/dashboard")
 @login_required_api
 def api_dashboard():
+    return success(get_dashboard())
 
-    return jsonify(dashboard_data())
 
-
-# =========================
 # CRUD DATA
-# =========================
-
 @app.route(
     "/api/<entity>",
-    methods=["GET", "POST", "PUT", "DELETE"]
+    defaults={"item_id": None},
+    methods=["GET", "POST"]
+)
+@app.route(
+    "/api/<entity>/<int:item_id>",
+    methods=["PUT", "DELETE"]
 )
 @login_required_api
-def api_crud(entity):
+@locked
+def api_crud(entity, item_id):
+    if entity not in ID_FIELDS:
+        return error("Entity tidak ditemukan.", 404)
 
-    if entity not in [
-        "mahasiswa",
-        "kendaraan",
-        "area_parkir",
-        "data_parkir"
-    ]:
-        return response_error(
-            "Entity tidak ditemukan",
-            404
-        )
-
+    id_field = ID_FIELDS[entity]
     data = read_data(entity)
 
     if request.method == "GET":
-        return jsonify(data)
-
-    body = request.get_json(silent=True) or {}
+        return success(data)
 
     if request.method == "POST":
+        body = json_body()
 
-        body["id"] = next_id(data)
+        if not body:
+            return error("Data tidak boleh kosong.")
+
+        body[id_field] = next_id(data, id_field)
+
+        if entity == "data_parkir":
+            body.setdefault("waktu_keluar", None)
+
+        message = validate(entity, body, data)
+
+        if message:
+            return error(message)
+
+        if entity == "data_parkir":
+            body["status"] = "keluar" if body["waktu_keluar"] else "masuk"
 
         data.append(body)
-
         write_data(entity, data)
 
-        return jsonify(body), 201
-
-    item_id = body.get(
-        "id",
-        request.args.get("id")
-    )
-
-    if item_id is None:
-        return response_error("ID wajib diisi")
-
-    try:
-        item_id = int(item_id)
-    except (ValueError, TypeError):
-        return response_error("ID tidak valid")
+        return success(body, "Data berhasil ditambahkan.", 201)
 
     index = next(
         (
             i for i, item in enumerate(data)
-            if item.get("id") == item_id
+            if int(item.get(id_field, -1)) == item_id
         ),
         None
     )
 
     if index is None:
-        return response_error(
-            "Data tidak ditemukan",
-            404
-        )
+        return error("Data tidak ditemukan.", 404)
 
     if request.method == "PUT":
+        old = data[index]
+        updated = {**old, **json_body()}
+        updated[id_field] = item_id
 
-        body["id"] = item_id
+        message = validate(entity, updated, data)
 
-        data[index] = body
+        if message:
+            return error(message)
 
+        if entity == "data_parkir":
+            updated["status"] = "keluar" if updated.get("waktu_keluar") else "masuk"
+
+            # buang salinan nama lama jika kendaraan/area diganti
+            if str(old.get("id_kendaraan")) != str(updated["id_kendaraan"]):
+                for key in ("nim", "nama_mahasiswa", "nomor_polisi"):
+                    updated.pop(key, None)
+            if str(old.get("id_area")) != str(updated["id_area"]):
+                updated.pop("nama_area", None)
+
+        data[index] = updated
         write_data(entity, data)
 
-        return jsonify(body)
+        return success(updated, "Data berhasil diperbarui.")
 
-    if request.method == "DELETE":
+    if is_referenced(entity, item_id):
+        return error("Data masih dipakai, tidak bisa dihapus.", 409)
 
-        data.pop(index)
-
-        write_data(entity, data)
-
-        return jsonify({
-            "success": True,
-            "message": "Data berhasil dihapus"
-        })
+    data.pop(index)
+    write_data(entity, data)
+    return success(None, "Data berhasil dihapus.")
 
 
-# =========================
-# PARKIR MASUK
-# =========================
-
-@app.route("/api/parkir/masuk", methods=["POST"])
-@login_required_api
-def parkir_masuk():
-
-    body = request.get_json(silent=True) or {}
-
-    data = read_data("data_parkir")
-
-    body["id"] = next_id(data)
-    body["status"] = "masuk"
-
-    body["waktu_masuk"] = datetime.now().isoformat(
-        timespec="seconds"
-    )
-
-    body["waktu_keluar"] = None
-
-    data.append(body)
-
-    write_data("data_parkir", data)
-
-    return jsonify({
-        "success": True,
-        "message": "Parkir berhasil masuk",
-        "data": body
-    }), 201
-
-
-# =========================
-# PARKIR KELUAR
-# =========================
-
-@app.route("/api/parkir/keluar", methods=["POST"])
-@login_required_api
-def parkir_keluar():
-
-    body = request.get_json(silent=True) or {}
-
-    parkir_id = body.get("id")
-
-    data = read_data("data_parkir")
-
-    for item in data:
-
-        if (
-            item.get("id") == parkir_id
-            and item.get("status") == "masuk"
-        ):
-
-            item["status"] = "keluar"
-
-            item["waktu_keluar"] = datetime.now().isoformat(
-                timespec="seconds"
-            )
-
-            write_data("data_parkir", data)
-
-            return jsonify({
-                "success": True,
-                "message": "Parkir berhasil keluar",
-                "data": item
-            })
-
-    return response_error(
-        "Data parkir aktif tidak ditemukan",
-        404
-    )
-
-
-# =========================
-# LOOKUP MAHASISWA
-# =========================
-
+# VERIFIKASI MAHASISWA
 @app.route("/api/lookup/mahasiswa")
 @login_required_api
 def lookup_mahasiswa():
+    nim = request.args.get("nim", "").strip()
 
-    keyword = request.args.get(
-        "keyword",
-        ""
-    ).lower()
+    if not nim:
+        return error("Masukkan NIM terlebih dahulu.")
 
-    data = read_data("mahasiswa")
+    mahasiswa = get_student(nim)
 
-    hasil = [
-        item for item in data
-        if keyword in str(item).lower()
+    if not mahasiswa:
+        return error("Mahasiswa tidak ditemukan.", 404)
+
+    kendaraan = [
+        v for v in read_data("kendaraan")
+        if str(v.get("id_mahasiswa")) == str(mahasiswa.get("id_mahasiswa"))
     ]
 
-    return jsonify(hasil)
+    return success({
+        "mahasiswa": mahasiswa,
+        "kendaraan": kendaraan
+    })
 
 
-# =========================
+# PARKIR MASUK
+@app.route("/api/parkir/masuk", methods=["POST"])
+@login_required_api
+@locked
+def parkir_masuk():
+    body = json_body()
+
+    nim = str(body.get("nim", "")).strip()
+
+    try:
+        vehicle_id = int(body.get("id_kendaraan"))
+        area_id = int(body.get("id_area"))
+    except (ValueError, TypeError):
+        return error("Kendaraan dan area parkir wajib dipilih.")
+
+    mahasiswa = get_student(nim)
+
+    if not mahasiswa:
+        return error("Mahasiswa tidak ditemukan.")
+
+    kendaraan = next(
+        (v for v in read_data("kendaraan")
+         if int(v.get("id_kendaraan", -1)) == vehicle_id),
+        None
+    )
+
+    if not kendaraan:
+        return error("Kendaraan tidak ditemukan.")
+
+    if str(kendaraan.get("id_mahasiswa")) != str(mahasiswa.get("id_mahasiswa")):
+        return error("Kendaraan bukan milik mahasiswa tersebut.")
+
+    area = next(
+        (a for a in read_data("area_parkir")
+         if int(a.get("id_area", -1)) == area_id),
+        None
+    )
+
+    if not area:
+        return error("Area parkir tidak ditemukan.")
+
+    parking = read_data("data_parkir")
+
+    if any(
+        str(p.get("id_kendaraan")) == str(vehicle_id)
+        and active_parking(p)
+        for p in parking
+    ):
+        return error("Kendaraan ini masih tercatat sedang parkir.")
+
+    occupied = sum(
+        1 for p in parking
+        if str(p.get("id_area")) == str(area_id) and active_parking(p)
+    )
+
+    if occupied >= int(area.get("kapasitas", 0)):
+        return error("Area parkir sudah penuh.")
+
+    item = {
+        "id_data": next_id(parking, "id_data"),
+        "nim": mahasiswa["nim"],
+        "nama_mahasiswa": mahasiswa["nama"],
+        "id_kendaraan": vehicle_id,
+        "nomor_polisi": kendaraan["nomor_polisi"],
+        "id_area": area_id,
+        "nama_area": area["nama_area"],
+        "waktu_masuk": datetime.now().isoformat(timespec="seconds"),
+        "waktu_keluar": None,
+        "status": "masuk"
+    }
+
+    parking.append(item)
+    write_data("data_parkir", parking)
+
+    return success(item, "Parkir berhasil masuk.", 201)
+
+
+# PARKIR KELUAR BERDASARKAN NIM
+
+@app.route("/api/parkir/keluar", methods=["POST"])
+@login_required_api
+@locked
+def parkir_keluar():
+    body = json_body()
+    nim = str(body.get("nim", "")).strip()
+
+    if not nim:
+        return error("Masukkan NIM terlebih dahulu.")
+
+    parking = read_data("data_parkir")
+    vehicles = read_data("kendaraan")
+    students = read_data("mahasiswa")
+
+    target = None
+
+    for item in parking:
+        if not active_parking(item):
+            continue
+
+        # Cari NIM langsung dari transaksi jika tersedia
+        student_nim = str(item.get("nim", "")).strip()
+
+        # Jika NIM tidak tersimpan, cari melalui kendaraan
+        if not student_nim:
+            vehicle = next(
+                (
+                    v for v in vehicles
+                    if str(v.get("id_kendaraan")) ==
+                    str(item.get("id_kendaraan"))
+                ),
+                None
+            )
+
+            if vehicle:
+                student = next(
+                    (
+                        s for s in students
+                        if str(s.get("id_mahasiswa")) ==
+                        str(vehicle.get("id_mahasiswa"))
+                    ),
+                    None
+                )
+
+                if student:
+                    student_nim = str(student.get("nim", "")).strip()
+
+        if student_nim == nim:
+            target = item
+            break
+
+    if target is None:
+        return error(
+            "Parkir aktif untuk NIM tersebut tidak ditemukan. Pastikan mahasiswa sudah melakukan Parkir Masuk.",
+            404
+        )
+
+    target["nim"] = nim
+    target["waktu_keluar"] = datetime.now().isoformat(
+        timespec="seconds"
+    )
+    target["status"] = "keluar"
+
+    write_data("data_parkir", parking)
+
+    return success(target, "Parkir berhasil keluar.")
+
 # RIWAYAT PARKIR
-# =========================
-
 @app.route("/api/riwayat")
 @login_required_api
 def riwayat():
+    return success(enriched_history())
 
-    return jsonify(
-        read_data("data_parkir")
-    )
-
-
-# =========================
-# HEALTH CHECK
-# =========================
 
 @app.route("/api/health")
 def health():
-
     return jsonify({
+        "success": True,
         "status": "ok",
         "message": "ParkirTULT berjalan"
     })
 
 
-# =========================
-# JALANKAN APLIKASI
-# =========================
-
 initialize_files()
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")

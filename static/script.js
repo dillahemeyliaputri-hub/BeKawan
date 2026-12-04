@@ -29,7 +29,7 @@ function toast(message, type="success") {
 function fmtDate(value) {
   if (!value) return "—";
   const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
+  if (Number.isNaN(d.getTime())) return esc(value);
   return d.toLocaleString("id-ID", {dateStyle:"medium", timeStyle:"short"});
 }
 function esc(value) {
@@ -126,7 +126,7 @@ function openModal(entity, row=null) {
     fields = `<label>Kendaraan</label><select name="id_kendaraan" required>${cached.kendaraan.map(v=>{const s=cached.mahasiswa.find(m=>m.id_mahasiswa===v.id_mahasiswa)||{};return `<option value="${v.id_kendaraan}" ${row?.id_kendaraan===v.id_kendaraan?"selected":""}>${esc(v.nomor_polisi)} — ${esc(s.nama||"")}</option>`}).join("")}</select>
     <label>Area Parkir</label><select name="id_area" required>${cached.area_parkir.map(a=>`<option value="${a.id_area}" ${row?.id_area===a.id_area?"selected":""}>${esc(a.nama_area)}</option>`).join("")}</select>`;
     if (!row) fields += `<label>Waktu Masuk</label><input name="waktu_masuk" type="datetime-local" required>`;
-    else fields += `<label>Waktu Keluar (kosongkan jika masih aktif)</label><input name="waktu_keluar" type="datetime-local" value="${row.waktu_keluar ? row.waktu_keluar.slice(0,16) : ""}">`;
+    else fields += `<label>Waktu Keluar (kosongkan jika masih aktif)</label><input name="waktu_keluar" type="datetime-local" value="${esc(row.waktu_keluar ? row.waktu_keluar.slice(0,16) : "")}">`;
   }
   $("modalFields").innerHTML = fields || '<p>Belum ada data referensi. Tambahkan data induk terlebih dahulu.</p>';
   modal.classList.remove("hidden");
@@ -152,10 +152,12 @@ window.deleteRow = async (entity,id) => {
   try { const r=await api(`/api/${entity}/${id}`,{method:"DELETE"});toast(r.message);loadEntity(entity);loadDashboard(); }
   catch(e){toast(e.message,"error");}
 };
+// "sv-SE" menghasilkan "YYYY-MM-DD HH:MM:SS" dalam waktu lokal
+const localNow = () => new Date().toLocaleString("sv-SE").replace(" ", "T");
 window.finishParking = async (id) => {
   if(!confirm("Tandai transaksi ini sebagai parkir keluar?")) return;
   try {
-    const r=await api(`/api/data_parkir/${id}`,{method:"PUT",body:JSON.stringify({waktu_keluar:new Date().toISOString()})});
+    const r=await api(`/api/data_parkir/${id}`,{method:"PUT",body:JSON.stringify({waktu_keluar:localNow()})});
     toast(r.message);loadEntity("data_parkir");loadDashboard();
   } catch(e){toast(e.message,"error");}
 };
@@ -167,8 +169,6 @@ $("entityForm").addEventListener("submit",async e=>{
   if(payload.id_kendaraan) payload.id_kendaraan=Number(payload.id_kendaraan);
   if(payload.id_area) payload.id_area=Number(payload.id_area);
   if(payload.kapasitas) payload.kapasitas=Number(payload.kapasitas);
-  if(payload.waktu_masuk && payload.waktu_masuk.length===16) payload.waktu_masuk=new Date(payload.waktu_masuk).toISOString();
-  if(payload.waktu_keluar && payload.waktu_keluar.length===16) payload.waktu_keluar=new Date(payload.waktu_keluar).toISOString();
   if(payload.waktu_keluar==="") payload.waktu_keluar=null;
   try {
     const url = editingId ? `/api/${currentEntity}/${editingId}` : `/api/${currentEntity}`;
