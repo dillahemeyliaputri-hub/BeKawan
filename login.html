@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Login - ParkirTULT</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #eef2f7; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+    .container { background: white; padding: 35px; width: 340px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+    h2 { text-align: center; color: #183b65; }
+    input { width: 100%; padding: 12px; margin: 9px 0; box-sizing: border-box; border: 1px solid #ccc; border-radius: 6px; }
+    button { width: 100%; padding: 12px; background: #183b65; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
+    button:hover { background: #24558c; }
+    p { text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>LOGIN PARKIRTULT</h2>
+    <form id="loginForm">
+      <input type="email" id="loginEmail" placeholder="Email" required>
+      <input type="password" id="loginPassword" placeholder="Password" required>
+      <button type="submit">Login</button>
+    </form>
+    <p>Belum punya akun? <a href="register.html">Register</a></p>
+    <p><a href="index.html" style="font-size: 13px; color: #2864D7;">← Kembali ke Dashboard</a></p>
+  </div>
+  <script>
+    document.getElementById("loginForm").addEventListener("submit", function(e) {
+      e.preventDefault();
+      const email = document.getElementById("loginEmail").value.trim();
+      const name = email.split("@")[0];
+      localStorage.setItem("parkirtult_active_user", name.charAt(0).toUpperCase() + name.slice(1));
+      window.location.href = "index.html";
+    });
+  </script>
+</body>
+</html>

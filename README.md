@@ -1,84 +1,14 @@
-# ParkirTULT
+# ParkirTULT — Front-End Vercel Deployment (Tugas 12 PaaS)
 
-Aplikasi web simulasi pengelolaan parkir motor mahasiswa TULT.
+Kelompok **BeKawan** · Kelas **IF-48-12** · Universitas Telkom
 
-## Teknologi
-- Backend: Python Flask
-- Frontend: HTML, CSS, JavaScript
-- Penyimpanan: file JSON (tanpa database)
+## Anggota Kelompok
+- Fadhlurrahman Azra (103012400127)
+- Gumilang Abdillah Rabbani (103012400267)
+- Dillah Emeylia Putri (103012430061)
+- Nayla Ghumaisha (103012400012)
 
-## Fitur
-- Dashboard kapasitas parkir
-- CRUD Mahasiswa, Kendaraan, AreaParkir, dan DataParkir
-- Parkir masuk menggunakan NIM
-- Parkir keluar menggunakan NIM
-- Riwayat parkir
-- REST API
-
-## Menjalankan di Windows (VS Code)
-
-1. Unduh kode:
-   ```powershell
-   git clone https://github.com/gumilangrabbani64/BeKawan.git
-   ```
-2. Buka folder `BeKawan` di VS Code.
-3. Pastikan Python sudah terpasang. Periksa lewat terminal:
-   ```powershell
-   python --version
-   ```
-4. Buat virtual environment:
-   ```powershell
-   python -m venv venv
-   ```
-5. Aktifkan virtual environment:
-   ```powershell
-   .\venv\Scripts\Activate.ps1
-   ```
-   Jika PowerShell memblokir aktivasi, jalankan:
-   ```powershell
-   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-   .\venv\Scripts\Activate.ps1
-   ```
-6. Install Flask:
-   ```powershell
-   pip install -r requirements.txt
-   ```
-7. Jalankan aplikasi:
-   ```powershell
-   python app.py
-   ```
-8. Buka browser ke:
-   http://127.0.0.1:5000
-
-## Akun dan data
-Buat akun lewat halaman `/register`. Daftar NIM contoh ada di `data/mahasiswa.json`.
-
-## Konfigurasi
-- `SECRET_KEY`: kunci sesi. Wajib diisi saat deploy. Jika kosong, kunci acak dibuat tiap start.
-- `FLASK_DEBUG=1`: mode debug, hanya untuk komputer sendiri.
-
-## Tes
-```
-python -m unittest -v
-```
-
-## File JSON
-Data disimpan di folder `data/`. Jangan menghapus file JSON saat aplikasi sedang digunakan. Untuk mengembalikan data awal, hentikan aplikasi lalu hapus file JSON yang ingin di-reset; jalankan kembali `python app.py`.
-
-## API utama
-- `GET /api/dashboard`
-- `GET, POST /api/mahasiswa`
-- `PUT, DELETE /api/mahasiswa/<id>`
-- `GET, POST /api/kendaraan`
-- `PUT, DELETE /api/kendaraan/<id>`
-- `GET, POST /api/area_parkir`
-- `PUT, DELETE /api/area_parkir/<id>`
-- `GET, POST /api/data_parkir`
-- `PUT, DELETE /api/data_parkir/<id>`
-- `POST /api/parkir/masuk`
-- `POST /api/parkir/keluar`
-- `GET /api/lookup/mahasiswa?nim=...`
-- `GET /api/riwayat`
-
-## Catatan
-Aplikasi ini merupakan prototipe pembelajaran. Server Flask debug hanya untuk pengembangan lokal, bukan untuk deployment produksi. Jika dijalankan di beberapa server, file JSON lokal tidak otomatis tersinkronisasi antar-server.
+## Cara Deploy ke Vercel
+1. Push folder ini ke repository GitHub (atau import langsung di dashboard Vercel).
+2. Pada Vercel, pilih **Framework Preset: Other** (Static Site) dan klik **Deploy**.
+3. Setelah selesai, buka URL domain `.vercel.app` dan akses menu **Profil Anggota** di sidebar.
